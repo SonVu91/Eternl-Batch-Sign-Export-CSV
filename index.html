@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Eternl Batch Sign Tool - CSV Export</title>
+<style>
+    body { font-family: Arial; margin: 20px; line-height: 1.5; }
+    textarea, input { width: 100%; padding: 10px; margin: 5px 0; font-size: 14px; }
+    button { padding: 12px 15px; font-size: 15px; margin-top: 10px; cursor: pointer; }
+    pre { background: #f1f1f1; padding: 12px; white-space: pre-wrap; }
+    h2 { margin-bottom: 5px; }
+</style>
+</head>
+<body>
+
+<h2>🟦 Eternl Batch Sign Tool (Xuất CSV)</h2>
+<p>Ký dữ liệu bằng Eternl Wallet và xuất file CSV.</p>
+
+<label><b>Danh sách Payment Address (mỗi dòng 1 address):</b></label>
+<textarea id="addrList" rows="8" placeholder="addr1..."></textarea>
+
+<label><b>Template Message:</b></label>
+<input id="msgTemplate" value="Assign accumulated Scavenger rights to: {{ADDR}}">
+
+<button onclick="startSigning()">Start Signing</button>
+<button onclick="exportCSV()" style="background:#4CAF50;color:white;">Xuất CSV</button>
+
+<h3>Kết quả:</h3>
+<pre id="resultBox"></pre>
+
+<script>
+// Fallback cho Buffer (fix treo)
+window.Buffer = window.Buffer || {
+    from: (str) => new TextEncoder().encode(str)
+};
+
+let signedResults = [];
+
+// Kích hoạt Eternl
+async function enableEternl() {
+    if (!window.cardano || !window.cardano.eternl) {
+        alert("❌ Không tìm thấy ví Eternl! Mở bằng Chrome/Edge có Eternl.");
+        throw new Error("Eternl not found");
+    }
+    return await window.cardano.eternl.enable();
+}
+
+async function startSigning() {
+    const resultBox = document.getElementById("resultBox");
+    resultBox.textContent = "🔄 Đang kích hoạt ví...\n";
+
+    signedResults = [];
+
+    const addresses = document.getElementById("addrList")
+        .value.trim().split("\n").filter(l => l.length > 10);
+
+    const template = document.getElementById("msgTemplate").value;
+
+    if (addresses.length === 0) {
+        alert("⚠ Chưa nhập danh sách địa chỉ.");
+        return;
+    }
+
+    let api;
+    try {
+        api = await enableEternl();
+        resultBox.textContent += "✅ Đã kết nối ví Eternl\n\n";
+    } catch (e) {
+        return;
+    }
+
+    for (const addr of addresses) {
+        const msg = template.replace("{{ADDR}}", addr);
+
+        const hexMsg = Buffer.from(msg, 'utf8').toString('hex');
+
+        resultBox.textContent += `--- Signing ${addr} ---\n`;
+
+        let signature;
+        try {
+            signature = await api.signData(addr, hexMsg);
+        } catch (e) {
+            resultBox.textContent += `❌ Lỗi ký: ${e}\n\n`;
+            continue;
+        }
+
+        const curlCmd =
+`curl -L -X POST "https://scavenger.prod.gd.midnighttge.io/donate_to/${addr}" \
+-H "Content-Type: application/json" \
+-d "{\\"message\\": \\"${msg}\\", \\"signature\\": \\"${signature.signature}\\", \\"key\\": \\"${signature.key}\\"}"`;
+
+        resultBox.textContent +=
+`Message: ${msg}
+Signature: ${signature.signature}
+Key: ${signature.key}
+
+CURL:
+${curlCmd}
+
+`;
+
+        signedResults.push({
+            address: addr,
+            message: msg,
+            signature: signature.signature,
+            key: signature.key
+        });
+    }
+
+    resultBox.textContent += "\n✅ Hoàn tất!\n";
+}
+
+// Xuất CSV file
+function exportCSV() {
+    if (signedResults.length === 0) {
+        alert("⚠ Chưa có dữ liệu để xuất. Hãy ký trước.");
+        return;
+    }
+
+    let csv = "address,message,signature,key\n";
+
+    signedResults.forEach(row => {
+        csv += `"${row.address}","${row.message.replace(/"/g, '""')}","${row.signature}","${row.key}"\n`;
+    });
+
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "eternl_signed_messages.csv";
+    a.click();
+
+    URL.revokeObjectURL(url);
+}
+
+</script>
+</body>
+</html>
